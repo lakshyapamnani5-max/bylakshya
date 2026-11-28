@@ -553,7 +553,11 @@ export function SkillDetailPage({ slug, onNavigate }: SkillDetailPageProps) {
               onClick={(e) => void handleAttachmentDownload(att, e)}
               className="inline-flex items-center gap-1.5 bg-white border border-[#18264F]/8 px-3 py-1.5 rounded-xl hover:bg-[#EAEAF6] transition-colors"
             >
-              <FileText className="w-3.5 h-3.5 text-[#304A96]" />
+              {att.type?.startsWith('video/') ? (
+                <Film className="w-3.5 h-3.5 text-[#304A96]" />
+              ) : (
+                <FileText className="w-3.5 h-3.5 text-[#304A96]" />
+              )}
               <span>{att.label}</span>
               <span className="text-[#18264F]/50 tabular-nums">({formatFileSize(att.size)})</span>
             </a>
@@ -577,15 +581,15 @@ export function SkillDetailPage({ slug, onNavigate }: SkillDetailPageProps) {
       {/* 6 & 7. Sample Prompts Heading & Collapsible Prompt Cards */}
       <SamplePromptsAccordion prompts={skillPrompts} />
 
-      {/* 8. Related Sample Videos & Visual Previews */}
+      {/* 8. Related Sample & Reference Videos & Visual Previews */}
       {((skill.sampleVideos && skill.sampleVideos.length > 0) || skill.gallery.length > 0) && (
         <section className="pt-8 border-t border-[#18264F]/10 space-y-6">
           <div className="space-y-1">
             <h2 className="font-display text-2xl font-semibold text-[#18264F]">
-              Related Sample Videos
+              Related Sample &amp; Reference Videos
             </h2>
             <p className="text-sm text-[#18264F]/70">
-              Example outputs and motion frames produced with {skill.title}.
+              Example outputs, reference clips, and motion frames produced with {skill.title}.
             </p>
           </div>
 

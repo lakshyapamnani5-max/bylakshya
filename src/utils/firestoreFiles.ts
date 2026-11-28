@@ -35,7 +35,7 @@ export function inferFileCategoryFromName(name: string, mime: string): FileCateg
   if (mime.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) {
     return 'image';
   }
-  if (mime.startsWith('video/') || ['.mp4', '.webm'].includes(ext)) return 'video';
+  if (mime.startsWith('video/') || ['.mp4', '.webm', '.mov', '.m4v', '.ogv'].includes(ext)) return 'video';
   if (['.md', '.txt', '.json'].includes(ext)) return 'doc';
   return 'other';
 }

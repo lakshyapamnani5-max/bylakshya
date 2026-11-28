@@ -251,6 +251,52 @@ test('validateSkillPayload catches invalid slugs and unsafe URLs', () => {
   assert.equal(errors.length, 2);
 });
 
+test('validateSkillPayload allows firestore-file reference videos and rejects unsafe video URLs', () => {
+  const validErrors = validateSkillPayload(
+    {
+      title: 'Test Skill',
+      slug: 'test-skill',
+      shortDescription: 'Desc',
+      categoryId: 'cat-video',
+      version: '1.0',
+      sampleVideos: [
+        {
+          id: 'sv-1',
+          title: 'Demo Clip',
+          description: 'Walkthrough',
+          duration: '0:24',
+          thumbnailUrl: 'firestore-file://file-thumb-1',
+          videoUrl: 'firestore-file://file-vid-1',
+        },
+      ],
+    },
+    sampleCategories,
+  );
+  assert.equal(validErrors.length, 0);
+
+  const badErrors = validateSkillPayload(
+    {
+      title: 'Test Skill',
+      slug: 'test-skill',
+      shortDescription: 'Desc',
+      categoryId: 'cat-video',
+      version: '1.0',
+      sampleVideos: [
+        {
+          id: 'sv-bad',
+          title: 'Bad Clip',
+          description: '',
+          duration: '0:10',
+          thumbnailUrl: 'javascript:alert(1)',
+          videoUrl: 'data:text/html,boom',
+        },
+      ],
+    },
+    sampleCategories,
+  );
+  assert.equal(badErrors.length, 2);
+});
+
 test('formatFileSize and computeAnalyticsSummary produce expected metrics', () => {
   assert.equal(formatFileSize(1536), '1.5 KB');
   const summary = computeAnalyticsSummary(baseSkills, [], []);

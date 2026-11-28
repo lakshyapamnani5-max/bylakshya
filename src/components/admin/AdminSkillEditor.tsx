@@ -5,6 +5,7 @@ import {
   ArrowUp,
   ChevronDown,
   Eye,
+  Film,
   Plus,
   Upload,
   X,
@@ -29,12 +30,47 @@ import {
 } from '../../utils/skillsLogic';
 import { renderSafeMarkdown } from '../../utils/markdown';
 import { SamplePromptsAccordion } from '../SamplePromptsAccordion';
-import { ResolvedImg } from '../ResolvedMedia';
+import { ResolvedImg, ResolvedVideo } from '../ResolvedMedia';
 
 interface AdminSkillEditorProps {
   initialSkill: Skill | null;
   onClose: () => void;
   onSaved: () => void;
+}
+
+function readVideoDuration(file: File): Promise<string | null> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    let settled = false;
+    const finish = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      URL.revokeObjectURL(objectUrl);
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), 4000);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      const secs = Math.round(video.duration);
+      if (Number.isFinite(secs) && secs > 0) {
+        const mins = Math.floor(secs / 60);
+        const rem = secs % 60;
+        finish(`${mins}:${String(rem).padStart(2, '0')}`);
+      } else {
+        finish(null);
+      }
+    };
+    video.onerror = () => {
+      window.clearTimeout(timer);
+      finish(null);
+    };
+    video.src = objectUrl;
+  });
 }
 
 function splitLines(raw: string): string[] {
@@ -326,6 +362,52 @@ export function AdminSkillEditor({ initialSkill, onClose, onSaved }: AdminSkillE
     }
   };
 
+  const handleSampleVideoUpload = async (svId: string, file: File) => {
+    setUploadingAsset(`sv-video-${svId}`);
+    try {
+      const [record, detectedDuration] = await Promise.all([
+        uploadFile(file, file.name),
+        readVideoDuration(file),
+      ]);
+      const uploadedUrl = record.viewUrl || record.url;
+      const baseTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      setSampleVideos((prev) =>
+        prev.map((item) => {
+          if (item.id !== svId) return item;
+          const shouldReplaceTitle =
+            !item.title.trim() || item.title.trim() === 'New Sample Output';
+          const shouldReplaceDuration =
+            detectedDuration && (!item.duration.trim() || item.duration.trim() === '0:30');
+          return {
+            ...item,
+            videoUrl: uploadedUrl,
+            title: shouldReplaceTitle && baseTitle ? baseTitle : item.title,
+            duration: shouldReplaceDuration ? detectedDuration : item.duration,
+          };
+        }),
+      );
+    } catch (err) {
+      setErrors([err instanceof Error ? err.message : 'Reference video upload failed.']);
+    } finally {
+      setUploadingAsset(null);
+    }
+  };
+
+  const handleSampleThumbnailUpload = async (svId: string, file: File) => {
+    setUploadingAsset(`sv-thumb-${svId}`);
+    try {
+      const record = await uploadFile(file, file.name);
+      const imageUrl = record.viewUrl || record.url;
+      setSampleVideos((prev) =>
+        prev.map((item) => (item.id === svId ? { ...item, thumbnailUrl: imageUrl } : item)),
+      );
+    } catch (err) {
+      setErrors([err instanceof Error ? err.message : 'Thumbnail upload failed.']);
+    } finally {
+      setUploadingAsset(null);
+    }
+  };
+
   const docValue =
     activeDocTab === 'content'
       ? content
@@ -344,6 +426,7 @@ export function AdminSkillEditor({ initialSkill, onClose, onSaved }: AdminSkillE
 
   const zipFiles = files.filter((f) => f.category === 'zip');
   const imageFiles = files.filter((f) => f.category === 'image');
+  const videoFiles = files.filter((f) => f.category === 'video');
 
   return (
     <div className="space-y-6">
@@ -783,22 +866,56 @@ export function AdminSkillEditor({ initialSkill, onClose, onSaved }: AdminSkillE
 
         {/* Supporting Attachments */}
         <div className="space-y-2 pt-2 border-t border-[#18264F]/8">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#18264F]">
-              Additional Attachments (PDFs, Example Files, Guides)
+              Additional Attachments (PDFs, Reference Videos, Example Files, Guides)
             </span>
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F5F5FA] border border-[#18264F]/12 text-xs font-medium cursor-pointer hover:bg-[#EAEAF6]">
-              <Upload className="w-3.5 h-3.5" />
-              <span>{uploadingAsset === 'attachment' ? 'Uploading...' : 'Attach File'}</span>
-              <input
-                type="file"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleAttachmentUpload(f);
-                }}
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {files.length > 0 && (
+                <select
+                  aria-label="Attach existing file from File Manager"
+                  value=""
+                  onChange={(e) => {
+                    const selected = files.find((item) => item.id === e.target.value);
+                    if (!selected) return;
+                    if (attachments.some((att) => att.fileId === selected.id)) return;
+                    setAttachments((prev) => [
+                      ...prev,
+                      {
+                        id: selected.id,
+                        label: selected.displayName,
+                        fileId: selected.id,
+                        url: selected.url,
+                        size: selected.size,
+                        type: selected.mimeType,
+                      },
+                    ]);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#F5F5FA] border border-[#18264F]/12 text-xs"
+                >
+                  <option value="">Pick from File Manager...</option>
+                  {files.map((fileItem) => (
+                    <option key={fileItem.id} value={fileItem.id}>
+                      {fileItem.displayName} ({formatFileSize(fileItem.size)})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F5F5FA] border border-[#18264F]/12 text-xs font-medium cursor-pointer hover:bg-[#EAEAF6]">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingAsset === 'attachment' ? 'Uploading...' : 'Upload File / Video'}</span>
+                <input
+                  type="file"
+                  className="sr-only"
+                  disabled={uploadingAsset === 'attachment'}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleAttachmentUpload(f);
+                  }}
+                />
+              </label>
+            </div>
           </div>
           {attachments.length > 0 && (
             <div className="space-y-1.5">
@@ -908,19 +1025,20 @@ export function AdminSkillEditor({ initialSkill, onClose, onSaved }: AdminSkillE
         </div>
       </div>
 
-      {/* Related Sample Videos */}
+      {/* Related Sample & Reference Videos */}
       <div className="bg-white rounded-2xl border border-[#18264F]/10 p-6 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-display text-lg font-semibold text-[#18264F]">
-              Related Sample Videos
+              Related Sample &amp; Reference Videos ({sampleVideos.length})
             </h3>
             <p className="text-xs text-[#18264F]/60">
-              Showcase output reels or video clips displayed on the skill detail page.
+              Upload reference videos (MP4, WebM, MOV up to 20 MB in Firestore), pick from File Manager, or paste a URL to display playable previews on the skill detail page.
             </p>
           </div>
           <button
             type="button"
+            data-testid="add-reference-video-btn"
             onClick={() =>
               setSampleVideos((prev) => [
                 ...prev,
@@ -934,87 +1052,247 @@ export function AdminSkillEditor({ initialSkill, onClose, onSaved }: AdminSkillE
                 },
               ])
             }
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#F5F5FA] text-xs font-semibold text-[#304A96]"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#304A96] text-white text-xs font-semibold hover:bg-[#18264F] transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Sample Video</span>
+            <span>Add Reference Video</span>
           </button>
         </div>
 
-        {sampleVideos.length > 0 && (
-          <div className="space-y-3">
-            {sampleVideos.map((sv, idx) => (
-              <div
-                key={sv.id}
-                className="bg-[#F5F5FA] p-4 rounded-xl grid grid-cols-1 md:grid-cols-12 gap-3 items-start"
-              >
-                <input
-                  type="text"
-                  placeholder="Title"
-                  value={sv.title}
-                  onChange={(e) => {
-                    const next = [...sampleVideos];
-                    next[idx] = { ...sv, title: e.target.value };
-                    setSampleVideos(next);
-                  }}
-                  className="md:col-span-4 px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="Duration (e.g. 0:45)"
-                  value={sv.duration}
-                  onChange={(e) => {
-                    const next = [...sampleVideos];
-                    next[idx] = { ...sv, duration: e.target.value };
-                    setSampleVideos(next);
-                  }}
-                  className="md:col-span-2 px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs font-mono"
-                />
-                <input
-                  type="text"
-                  placeholder="Thumbnail Image URL"
-                  value={sv.thumbnailUrl}
-                  onChange={(e) => {
-                    const next = [...sampleVideos];
-                    next[idx] = { ...sv, thumbnailUrl: e.target.value };
-                    setSampleVideos(next);
-                  }}
-                  className="md:col-span-3 px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="Optional Video URL (.mp4/.webm)"
-                  value={sv.videoUrl || ''}
-                  onChange={(e) => {
-                    const next = [...sampleVideos];
-                    next[idx] = { ...sv, videoUrl: e.target.value };
-                    setSampleVideos(next);
-                  }}
-                  className="md:col-span-2 px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs"
-                />
-                <button
-                  type="button"
-                  aria-label={`Remove ${sv.title}`}
-                  onClick={() =>
-                    setSampleVideos((prev) => prev.filter((item) => item.id !== sv.id))
-                  }
-                  className="md:col-span-1 text-red-600 p-2 flex justify-end"
+        {sampleVideos.length === 0 ? (
+          <div className="bg-[#F5F5FA] rounded-xl p-5 text-center text-xs text-[#18264F]/60">
+            No reference videos added yet. Click &ldquo;Add Reference Video&rdquo; to upload a video clip or attach an external video URL.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {sampleVideos.map((sv, idx) => {
+              const isUploadingVideo = uploadingAsset === `sv-video-${sv.id}`;
+              const isUploadingThumb = uploadingAsset === `sv-thumb-${sv.id}`;
+              return (
+                <div
+                  key={sv.id}
+                  className="bg-[#F5F5FA] p-4 rounded-xl border border-[#18264F]/8 space-y-3"
                 >
-                  <X className="w-4 h-4" />
-                </button>
-                <input
-                  type="text"
-                  placeholder="Short description"
-                  value={sv.description}
-                  onChange={(e) => {
-                    const next = [...sampleVideos];
-                    next[idx] = { ...sv, description: e.target.value };
-                    setSampleVideos(next);
-                  }}
-                  className="md:col-span-12 px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs"
-                />
-              </div>
-            ))}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                    <div className="md:col-span-8 space-y-1">
+                      <label
+                        htmlFor={`sv-title-${sv.id}`}
+                        className="text-[11px] font-semibold text-[#18264F]/75"
+                      >
+                        Reference Video Title
+                      </label>
+                      <input
+                        id={`sv-title-${sv.id}`}
+                        type="text"
+                        placeholder="e.g. Color Grade Before & After"
+                        value={sv.title}
+                        onChange={(e) => {
+                          const next = [...sampleVideos];
+                          next[idx] = { ...sv, title: e.target.value };
+                          setSampleVideos(next);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs"
+                      />
+                    </div>
+                    <div className="md:col-span-3 space-y-1">
+                      <label
+                        htmlFor={`sv-duration-${sv.id}`}
+                        className="text-[11px] font-semibold text-[#18264F]/75"
+                      >
+                        Duration
+                      </label>
+                      <input
+                        id={`sv-duration-${sv.id}`}
+                        type="text"
+                        placeholder="0:45"
+                        value={sv.duration}
+                        onChange={(e) => {
+                          const next = [...sampleVideos];
+                          next[idx] = { ...sv, duration: e.target.value };
+                          setSampleVideos(next);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs font-mono"
+                      />
+                    </div>
+                    <div className="md:col-span-1 flex justify-end md:pt-5">
+                      <button
+                        type="button"
+                        aria-label={`Remove ${sv.title}`}
+                        onClick={() =>
+                          setSampleVideos((prev) => prev.filter((item) => item.id !== sv.id))
+                        }
+                        className="text-red-600 hover:bg-red-50 p-2 rounded-lg transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Video Upload + URL + Picker */}
+                    <div className="space-y-2 bg-white p-3 rounded-xl border border-[#18264F]/8">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`sv-video-url-${sv.id}`}
+                          className="text-[11px] font-semibold text-[#18264F] inline-flex items-center gap-1.5"
+                        >
+                          <Film className="w-3.5 h-3.5 text-[#304A96]" />
+                          <span>Reference Video File or URL</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#304A96] text-white text-[11px] font-semibold cursor-pointer hover:bg-[#18264F] transition-colors shrink-0">
+                          <Upload className="w-3 h-3" />
+                          <span>{isUploadingVideo ? 'Uploading...' : 'Upload Video'}</span>
+                          <input
+                            type="file"
+                            accept="video/*,.mp4,.webm,.mov,.m4v"
+                            className="sr-only"
+                            disabled={isUploadingVideo}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (f) void handleSampleVideoUpload(sv.id, f);
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <input
+                        id={`sv-video-url-${sv.id}`}
+                        type="text"
+                        placeholder="Upload a video above or paste URL (.mp4, .webm, firestore-file://...)"
+                        value={sv.videoUrl || ''}
+                        onChange={(e) => {
+                          const next = [...sampleVideos];
+                          next[idx] = { ...sv, videoUrl: e.target.value };
+                          setSampleVideos(next);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-[#F5F5FA] border border-[#18264F]/10 text-xs font-mono"
+                      />
+                      {videoFiles.length > 0 && (
+                        <select
+                          aria-label={`Choose uploaded video for ${sv.title}`}
+                          value=""
+                          onChange={(e) => {
+                            if (!e.target.value) return;
+                            const next = [...sampleVideos];
+                            next[idx] = { ...sv, videoUrl: e.target.value };
+                            setSampleVideos(next);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#F5F5FA] border border-[#18264F]/10 text-xs"
+                        >
+                          <option value="">Pick from File Manager videos...</option>
+                          {videoFiles.map((vf) => (
+                            <option key={vf.id} value={vf.viewUrl || vf.url}>
+                              {vf.displayName} ({formatFileSize(vf.size)})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {sv.videoUrl && (
+                        <div className="aspect-video w-full rounded-lg overflow-hidden bg-[#EAEAF6] border border-[#18264F]/10">
+                          <ResolvedVideo
+                            src={sv.videoUrl}
+                            poster={sv.thumbnailUrl || undefined}
+                            controls
+                            preload="metadata"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Thumbnail Upload + URL + Picker */}
+                    <div className="space-y-2 bg-white p-3 rounded-xl border border-[#18264F]/8">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`sv-thumb-url-${sv.id}`}
+                          className="text-[11px] font-semibold text-[#18264F]"
+                        >
+                          Poster / Thumbnail Image (Optional)
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5F5FA] border border-[#18264F]/12 text-[#18264F] text-[11px] font-semibold cursor-pointer hover:bg-[#EAEAF6] transition-colors shrink-0">
+                          <Upload className="w-3 h-3" />
+                          <span>{isUploadingThumb ? 'Uploading...' : 'Upload Thumbnail'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            disabled={isUploadingThumb}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (f) void handleSampleThumbnailUpload(sv.id, f);
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <input
+                        id={`sv-thumb-url-${sv.id}`}
+                        type="text"
+                        placeholder="Thumbnail Image URL or firestore-file://..."
+                        value={sv.thumbnailUrl}
+                        onChange={(e) => {
+                          const next = [...sampleVideos];
+                          next[idx] = { ...sv, thumbnailUrl: e.target.value };
+                          setSampleVideos(next);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-[#F5F5FA] border border-[#18264F]/10 text-xs font-mono"
+                      />
+                      {imageFiles.length > 0 && (
+                        <select
+                          aria-label={`Choose uploaded thumbnail for ${sv.title}`}
+                          value=""
+                          onChange={(e) => {
+                            if (!e.target.value) return;
+                            const next = [...sampleVideos];
+                            next[idx] = { ...sv, thumbnailUrl: e.target.value };
+                            setSampleVideos(next);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#F5F5FA] border border-[#18264F]/10 text-xs"
+                        >
+                          <option value="">Pick from File Manager images...</option>
+                          {imageFiles.map((img) => (
+                            <option key={img.id} value={img.viewUrl || img.url}>
+                              {img.displayName}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {sv.thumbnailUrl && (
+                        <div className="aspect-video w-full rounded-lg overflow-hidden bg-[#EAEAF6] border border-[#18264F]/10">
+                          <ResolvedImg
+                            src={sv.thumbnailUrl}
+                            alt={`${sv.title} thumbnail preview`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={`sv-desc-${sv.id}`}
+                      className="text-[11px] font-semibold text-[#18264F]/75"
+                    >
+                      Short Description
+                    </label>
+                    <input
+                      id={`sv-desc-${sv.id}`}
+                      type="text"
+                      placeholder="Describe what this reference video demonstrates..."
+                      value={sv.description}
+                      onChange={(e) => {
+                        const next = [...sampleVideos];
+                        next[idx] = { ...sv, description: e.target.value };
+                        setSampleVideos(next);
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-white border border-[#18264F]/10 text-xs"
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -1385,6 +1663,49 @@ export function AdminSkillEditor({ initialSkill, onClose, onSaved }: AdminSkillE
             </h2>
             <p className="text-sm text-[#18264F]/80">{shortDescription}</p>
             <div className="bg-white rounded-2xl p-6 prose-lakshya" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(installation) }} />
+            {sampleVideos.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="font-display text-lg font-semibold text-[#18264F]">
+                  Reference Videos ({sampleVideos.length})
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {sampleVideos.map((sv) => (
+                    <div
+                      key={sv.id}
+                      className="bg-white rounded-2xl border border-[#18264F]/10 overflow-hidden"
+                    >
+                      <div className="aspect-video bg-[#EAEAF6]">
+                        {sv.videoUrl ? (
+                          <ResolvedVideo
+                            src={sv.videoUrl}
+                            poster={sv.thumbnailUrl || undefined}
+                            controls
+                            preload="metadata"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : sv.thumbnailUrl ? (
+                          <ResolvedImg
+                            src={sv.thumbnailUrl}
+                            alt={sv.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[#304A96]">
+                            <Film className="w-7 h-7" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-3">
+                        <p className="text-xs font-semibold text-[#18264F]">{sv.title}</p>
+                        {sv.description && (
+                          <p className="text-[11px] text-[#18264F]/65 mt-0.5">{sv.description}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {skillPrompts.some((p) => p.title.trim() && p.content.trim() && p.status === 'published') && (
               <SamplePromptsAccordion
                 prompts={prepareInlinePromptsForSkill(

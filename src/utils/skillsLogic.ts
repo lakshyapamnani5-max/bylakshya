@@ -350,6 +350,14 @@ export function validateSkillPayload(input: Partial<Skill>, categories: Category
   if (input.purchaseUrl && !isSafeUrl(input.purchaseUrl)) {
     errors.push('Purchase URL must use http:// or https://.');
   }
+  for (const sv of input.sampleVideos || []) {
+    if (sv.videoUrl && !isSafeUrl(sv.videoUrl)) {
+      errors.push(`Reference video "${sv.title || sv.id}" must use a valid URL or uploaded file.`);
+    }
+    if (sv.thumbnailUrl && !isSafeUrl(sv.thumbnailUrl)) {
+      errors.push(`Reference video "${sv.title || sv.id}" thumbnail must use a valid URL or uploaded file.`);
+    }
+  }
   return errors;
 }
 
